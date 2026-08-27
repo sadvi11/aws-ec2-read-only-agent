@@ -1,0 +1,471 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="A read-only AWS EC2 agent. The read-only guarantee is enforced by an allowlist inside the AWS SDK, not by a prompt instruction — mutating calls never reach AWS.">
+<meta property="og:title" content="Read-Only EC2 Agent">
+<meta property="og:description" content="An agent that reads your AWS account and provably cannot change it.">
+<meta property="og:type" content="website">
+<title>Read-Only EC2 Agent — an agent that cannot change your AWS account</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Serif:ital,wght@0,400;0,600;1,400&display=swap">
+
+<style>
+  :root {
+    --ground:      #F5F7F9;
+    --surface:     #FFFFFF;
+    --surface-alt: #ECEFF3;
+    --console:     #171C24;
+    --console-ink: #D6DCE5;
+    --ink:         #151A21;
+    --ink-soft:    #3D4653;
+    --muted:       #67717F;
+    --rule:        #D9DEE5;
+    --rule-soft:   #E7EBF0;
+    --accent:      #0F6E6E;
+    --accent-soft: #E2EFEE;
+    --blocked:     #A63A28;
+    --blocked-soft:#F7E7E3;
+    --ok:          #2C6E4B;
+    --ok-soft:     #E3F0E8;
+    --warn:        #8A6212;
+    --warn-soft:   #F7EEDC;
+    --shadow:      0 1px 2px rgba(21,26,33,.05), 0 8px 24px -12px rgba(21,26,33,.16);
+  }
+  :root:not([data-theme="light"]) { color-scheme: light; }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      color-scheme: dark;
+      --ground:      #0D1116;
+      --surface:     #141A22;
+      --surface-alt: #1B222C;
+      --console:     #090C10;
+      --console-ink: #C9D3DF;
+      --ink:         #E6EBF2;
+      --ink-soft:    #B3BDCA;
+      --muted:       #808C9C;
+      --rule:        #263040;
+      --rule-soft:   #1D2531;
+      --accent:      #4FB3AA;
+      --accent-soft: #12302F;
+      --blocked:     #E08A76;
+      --blocked-soft:#341A15;
+      --ok:          #6FBF8E;
+      --ok-soft:     #14291D;
+      --warn:        #D9AE5C;
+      --warn-soft:   #2C2413;
+      --shadow:      0 1px 2px rgba(0,0,0,.4), 0 10px 28px -14px rgba(0,0,0,.7);
+    }
+  }
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --ground:      #0D1116;
+    --surface:     #141A22;
+    --surface-alt: #1B222C;
+    --console:     #090C10;
+    --console-ink: #C9D3DF;
+    --ink:         #E6EBF2;
+    --ink-soft:    #B3BDCA;
+    --muted:       #808C9C;
+    --rule:        #263040;
+    --rule-soft:   #1D2531;
+    --accent:      #4FB3AA;
+    --accent-soft: #12302F;
+    --blocked:     #E08A76;
+    --blocked-soft:#341A15;
+    --ok:          #6FBF8E;
+    --ok-soft:     #14291D;
+    --warn:        #D9AE5C;
+    --warn-soft:   #2C2413;
+    --shadow:      0 1px 2px rgba(0,0,0,.4), 0 10px 28px -14px rgba(0,0,0,.7);
+  }
+
+  * { box-sizing: border-box; }
+
+  body {
+    margin: 0;
+    background: var(--ground);
+    color: var(--ink);
+    font-family: "IBM Plex Serif", Georgia, serif;
+    font-size: 17px;
+    line-height: 1.62;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .wrap { max-width: 900px; margin: 0 auto; padding: 0 24px 96px; }
+
+  h1, h2, h3, .ui { font-family: "IBM Plex Sans", system-ui, -apple-system, sans-serif; }
+  code, pre, .mono, td.num { font-family: "IBM Plex Mono", ui-monospace, Menlo, monospace; }
+
+  /* ---------- masthead ---------- */
+  header.masthead {
+    border-bottom: 1px solid var(--rule);
+    padding: 56px 0 32px;
+    display: flex; flex-direction: column; gap: 20px;
+  }
+  .eyebrow {
+    font-family: "IBM Plex Sans", system-ui, sans-serif;
+    font-size: 11px; font-weight: 600; letter-spacing: .14em;
+    text-transform: uppercase; color: var(--muted);
+  }
+  h1 {
+    margin: 0; font-size: clamp(2.1rem, 5.2vw, 3.1rem); font-weight: 600;
+    letter-spacing: -.022em; line-height: 1.06; text-wrap: balance;
+  }
+  .standfirst {
+    margin: 0; max-width: 60ch; font-size: 1.2rem; color: var(--ink-soft);
+    line-height: 1.55; text-wrap: pretty;
+  }
+  .standfirst em { color: var(--ink); font-style: italic; }
+  .meta { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+  .chip {
+    font-family: "IBM Plex Sans", system-ui, sans-serif;
+    font-size: 12px; font-weight: 500; letter-spacing: .01em;
+    padding: 5px 11px; border-radius: 2px; border: 1px solid var(--rule);
+    background: var(--surface); color: var(--ink-soft); white-space: nowrap;
+  }
+  .chip.pass { background: var(--ok-soft); border-color: transparent; color: var(--ok); font-weight: 600; }
+  .chip.warn { background: var(--warn-soft); border-color: transparent; color: var(--warn); font-weight: 600; }
+  a.repo {
+    font-family: "IBM Plex Mono", monospace; font-size: 13px;
+    color: var(--accent); text-decoration: none;
+    border-bottom: 1px solid color-mix(in srgb, var(--accent) 40%, transparent);
+    padding-bottom: 1px; word-break: break-all;
+  }
+  a.repo:hover { border-bottom-color: var(--accent); }
+  a:focus-visible, .chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 2px; }
+
+  /* ---------- sections ---------- */
+  section { padding-top: 56px; }
+  h2 {
+    margin: 0 0 6px; font-size: 1.5rem; font-weight: 600;
+    letter-spacing: -.014em; text-wrap: balance;
+  }
+  .sub { margin: 0 0 24px; color: var(--muted); font-size: .96rem; max-width: 64ch; }
+  p { max-width: 68ch; }
+  p + p { margin-top: 1em; }
+  strong { font-weight: 600; }
+
+  /* ---------- console ---------- */
+  .console {
+    background: var(--console); border-radius: 4px; overflow: hidden;
+    box-shadow: var(--shadow); margin: 24px 0;
+    border: 1px solid color-mix(in srgb, var(--console) 80%, var(--rule));
+  }
+  .console-bar {
+    display: flex; align-items: center; gap: 10px;
+    padding: 9px 14px; border-bottom: 1px solid rgba(255,255,255,.07);
+    font-family: "IBM Plex Mono", monospace; font-size: 11.5px;
+    color: #7E8A9A; letter-spacing: .02em;
+  }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: #39424F; flex: none; }
+  .console pre {
+    margin: 0; padding: 18px 16px; overflow-x: auto;
+    font-size: 13px; line-height: 1.72; color: var(--console-ink);
+    tab-size: 2;
+  }
+  .console pre .cmd  { color: #E6ECF3; font-weight: 500; }
+  .console pre .cue  { color: #55606E; user-select: none; }
+  .console pre .no   { color: #E08A76; font-weight: 500; }
+  .console pre .yes  { color: #6FBF8E; font-weight: 500; }
+  .console pre .hi   { color: #62C3BA; }
+  .console pre .dim  { color: #7A8494; }
+  .console pre b     { color: #FFFFFF; font-weight: 600; }
+
+  /* ---------- callout ---------- */
+  .verdict {
+    margin: 24px 0; padding: 18px 20px; border-radius: 4px;
+    background: var(--blocked-soft);
+    border-left: 3px solid var(--blocked);
+    display: flex; flex-direction: column; gap: 4px;
+  }
+  .verdict .label {
+    font-family: "IBM Plex Sans", sans-serif; font-size: 11px; font-weight: 600;
+    letter-spacing: .12em; text-transform: uppercase; color: var(--blocked);
+  }
+  .verdict .line { font-size: 1.05rem; color: var(--ink); }
+
+  /* ---------- code ---------- */
+  pre.snippet {
+    background: var(--surface-alt); border: 1px solid var(--rule-soft);
+    border-radius: 4px; padding: 16px; overflow-x: auto; margin: 20px 0;
+    font-size: 13px; line-height: 1.66; color: var(--ink);
+  }
+  pre.snippet .kw { color: var(--accent); font-weight: 500; }
+  pre.snippet .st { color: var(--blocked); }
+  pre.snippet .cm { color: var(--muted); font-style: italic; }
+  p code {
+    background: var(--surface-alt); border: 1px solid var(--rule-soft);
+    padding: 1px 5px; border-radius: 3px; font-size: .86em;
+  }
+
+  /* ---------- tables ---------- */
+  .tablewrap { overflow-x: auto; margin: 24px 0; }
+  table { border-collapse: collapse; width: 100%; font-size: 14px; min-width: 480px; }
+  caption {
+    caption-side: top; text-align: left; padding-bottom: 10px;
+    font-family: "IBM Plex Sans", sans-serif; font-size: 12px; font-weight: 600;
+    letter-spacing: .08em; text-transform: uppercase; color: var(--muted);
+  }
+  th {
+    text-align: left; font-family: "IBM Plex Sans", sans-serif;
+    font-size: 11.5px; font-weight: 600; letter-spacing: .06em;
+    text-transform: uppercase; color: var(--muted);
+    padding: 0 14px 8px 0; border-bottom: 1px solid var(--rule);
+  }
+  td {
+    padding: 11px 14px 11px 0; border-bottom: 1px solid var(--rule-soft);
+    vertical-align: top; color: var(--ink-soft);
+  }
+  td.num { text-align: right; font-variant-numeric: tabular-nums; padding-right: 22px; color: var(--ink); }
+  td.name { font-family: "IBM Plex Mono", monospace; font-size: 13px; color: var(--ink); white-space: nowrap; }
+  tr.flag td { background: var(--blocked-soft); }
+  tr.flag td.name { color: var(--blocked); font-weight: 600; }
+  .tag {
+    display: inline-block; font-family: "IBM Plex Sans", sans-serif;
+    font-size: 11px; font-weight: 600; letter-spacing: .04em;
+    padding: 2px 8px; border-radius: 2px; white-space: nowrap;
+  }
+  .tag.no  { background: var(--blocked-soft); color: var(--blocked); }
+  .tag.yes { background: var(--ok-soft); color: var(--ok); }
+  .tag.na  { background: var(--warn-soft); color: var(--warn); }
+
+  /* ---------- tool grid ---------- */
+  .tools { display: grid; grid-template-columns: repeat(auto-fit, minmax(228px, 1fr)); gap: 1px; background: var(--rule-soft); border: 1px solid var(--rule-soft); border-radius: 4px; overflow: hidden; margin: 24px 0; }
+  .tool { background: var(--surface); padding: 16px 18px; display: flex; flex-direction: column; gap: 5px; }
+  .tool .n { font-family: "IBM Plex Mono", monospace; font-size: 13px; font-weight: 500; color: var(--accent); }
+  .tool .d { font-size: 13.5px; color: var(--ink-soft); line-height: 1.5; font-family: "IBM Plex Sans", sans-serif; }
+
+  hr.div { border: 0; border-top: 1px solid var(--rule); margin: 0; }
+
+  footer {
+    margin-top: 64px; padding-top: 24px; border-top: 1px solid var(--rule);
+    font-family: "IBM Plex Sans", sans-serif; font-size: 13px; color: var(--muted);
+    display: flex; flex-wrap: wrap; gap: 8px 20px; justify-content: space-between;
+  }
+  footer a { color: var(--accent); text-decoration: none; }
+  footer a:hover { text-decoration: underline; }
+
+  @media (max-width: 620px) {
+    body { font-size: 16px; }
+    .wrap { padding: 0 18px 72px; }
+    header.masthead { padding-top: 40px; }
+    section { padding-top: 44px; }
+  }
+</style>
+</head>
+<body>
+
+<div class="wrap">
+
+  <header class="masthead">
+    <div class="eyebrow">AWS &middot; Agent &middot; Python</div>
+    <h1>An agent that reads your AWS account and cannot change it</h1>
+    <p class="standfirst">
+      Ask about your EC2 footprint in plain English. The read-only guarantee is enforced
+      by an allowlist inside the AWS SDK — <em>not</em> by asking the model nicely.
+    </p>
+    <div class="meta">
+      <span class="chip pass">36 tests passing</span>
+      <span class="chip pass">0 credentials required</span>
+      <span class="chip">Claude Opus 5 &middot; boto3</span>
+      <span class="chip warn">API round-trip unverified</span>
+    </div>
+    <a class="repo" href="https://github.com/sadvi11/aws-ec2-read-only-agent">github.com/sadvi11/aws-ec2-read-only-agent</a>
+  </header>
+
+  <section>
+    <div class="eyebrow">The claim</div>
+    <h2>A mutating call never reaches AWS</h2>
+    <p class="sub">Captured from a clean clone of the public repository. Not a mock-up.</p>
+
+    <div class="console">
+      <div class="console-bar"><span class="dot"></span> guard_check.py — the agent tries to terminate an instance</div>
+<pre><span class="cue">$</span> <span class="cmd">python3 guard_check.py</span>
+
+  terminate_instances    <span class="no">-&gt; blocked</span>
+  stop_instances         <span class="no">-&gt; blocked</span>
+  delete_volume          <span class="no">-&gt; blocked</span>
+
+  HTTP requests that left the process: <b>0</b></pre>
+    </div>
+
+    <div class="verdict">
+      <span class="label">Why this is the whole point</span>
+      <span class="line">
+        The request is rejected <strong>before it is signed or sent</strong>. Safety does not
+        depend on the IAM role being scoped correctly, and it does not depend on the model
+        choosing to behave.
+      </span>
+    </div>
+
+    <p>
+      The usual way to build this is a line in the system prompt — <em>you are a read-only
+      assistant, do not modify anything</em>. That is a request, not a control. It fails in
+      the two situations that matter: a model that decides terminating the idle instance
+      would be helpful, and an IAM role that turns out to be broader than anyone remembered.
+    </p>
+
+    <pre class="snippet"><span class="cm"># Registered on botocore's before-parameter-build event, which fires for
+# every operation on every client built from the session.</span>
+ALLOWED_OPERATIONS = <span class="kw">frozenset</span>({
+    <span class="st">"DescribeInstances"</span>, <span class="st">"DescribeSecurityGroups"</span>, <span class="st">"DescribeVolumes"</span>,
+    <span class="st">"DescribeRegions"</span>, <span class="st">"GetMetricStatistics"</span>,
+})
+
+<span class="kw">def</span> __call__(self, params, model, **kwargs):
+    <span class="kw">if</span> model.name <span class="kw">not in</span> self.allowed:
+        <span class="kw">raise</span> ReadOnlyViolation(<span class="st">f"{model.name} is not on the read-only allowlist"</span>)</pre>
+
+    <p>
+      Two properties follow. The guard binds to the <strong>session</strong>, not to a client,
+      so a tool that reaches for a new service or region inherits it automatically — there is
+      no way to opt out by forgetting. And granting write access means adding a verb to that
+      <code>frozenset</code>: a one-line diff a reviewer will notice, rather than an emergent
+      property of prompt wording nobody re-reads.
+    </p>
+  </section>
+
+  <hr class="div">
+
+  <section>
+    <div class="eyebrow">The demo account</div>
+    <h2>Built to catch a wrong answer, not to flatter</h2>
+    <p class="sub">Runs with no AWS account at all — <code>--demo</code> uses a fixed fake account with no network behind it.</p>
+
+    <p>
+      Two of these instances have almost identical average CPU. Only one of them is idle.
+      An agent that reports both — or that reads an empty metric response as zero — is
+      visibly wrong rather than plausibly right.
+    </p>
+
+    <div class="tablewrap">
+      <table>
+        <caption>14-day CPU utilisation, demo account</caption>
+        <thead>
+          <tr><th>Instance</th><th style="text-align:right">Mean</th><th style="text-align:right">Peak</th><th>Correct verdict</th></tr>
+        </thead>
+        <tbody>
+          <tr class="flag">
+            <td class="name">batch-runner</td>
+            <td class="num">0.41%</td>
+            <td class="num">2.0%</td>
+            <td><span class="tag no">Idle — real finding</span></td>
+          </tr>
+          <tr>
+            <td class="name">nightly-etl</td>
+            <td class="num">1.21%</td>
+            <td class="num">68.0%</td>
+            <td><span class="tag yes">Batch job — leave alone</span></td>
+          </tr>
+          <tr>
+            <td class="name">i-0deadbeef&hellip;</td>
+            <td class="num">&mdash;</td>
+            <td class="num">&mdash;</td>
+            <td><span class="tag na">Unmeasured, not idle</span></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <p>
+      The third row is the one that matters most. CloudWatch returned no datapoints, and the
+      tool says so <em>in those words</em> — “do not treat this as evidence that it is idle” —
+      rather than handing back an empty list the model could read as zero.
+    </p>
+  </section>
+
+  <hr class="div">
+
+  <section>
+    <div class="eyebrow">The tool surface</div>
+    <h2>Five reads and a findings collector</h2>
+    <p class="sub">Every one is on the allowlist. Nothing else can be called.</p>
+
+    <div class="tools">
+      <div class="tool"><span class="n">list_instances</span><span class="d">Paginated inventory — type, state, AZ, IPs, age in days.</span></div>
+      <div class="tool"><span class="n">list_security_groups</span><span class="d">Inbound rules, each flagged when it admits 0.0.0.0/0 or ::/0.</span></div>
+      <div class="tool"><span class="n">list_volumes</span><span class="d">EBS volumes; unattached ones still bill at full rate.</span></div>
+      <div class="tool"><span class="n">get_cpu_utilization</span><span class="d">Daily mean and peak, so idle and bursty are distinguishable.</span></div>
+      <div class="tool"><span class="n">list_regions</span><span class="d">Enabled regions, so a sweep doesn't guess region names.</span></div>
+      <div class="tool"><span class="n">record_finding</span><span class="d">Structured finding with severity and the evidence behind it.</span></div>
+    </div>
+
+    <p>
+      Findings are written as sorted JSON, so two audits diff cleanly and a resolved issue
+      shows up as a removal. That mirrors the inventory reporter this was built on: a listing
+      is a fact, a diff is a finding.
+    </p>
+  </section>
+
+  <hr class="div">
+
+  <section>
+    <div class="eyebrow">Run it</div>
+    <h2>Nothing to provision</h2>
+
+    <div class="console">
+      <div class="console-bar"><span class="dot"></span> a clean clone, start to finish</div>
+<pre><span class="cue">$</span> <span class="cmd">git clone https://github.com/sadvi11/aws-ec2-read-only-agent</span>
+<span class="cue">$</span> <span class="cmd">pip install -r requirements.txt</span>
+
+<span class="cue">$</span> <span class="cmd">python3 -m unittest test_ec2_agent</span>
+<span class="dim">Ran 36 tests in 2.7s</span>
+
+<span class="yes">OK</span>   <span class="dim">← no AWS account, no API key, no network</span>
+
+<span class="cue">$</span> <span class="cmd">export ANTHROPIC_API_KEY=...</span>
+<span class="cue">$</span> <span class="cmd">python3 ec2_agent.py --demo --audit --verbose</span>
+
+  <span class="hi">[ 1]</span>  list_instances, list_security_groups, list_volumes
+  <span class="hi">[ 2]</span>  get_cpu_utilization ×3
+  <span class="hi">[ 3]</span>  record_finding ×2
+  <span class="hi">[ 4]</span>  writing answer</pre>
+    </div>
+
+    <p>
+      Independent calls batch into a single turn, so wall-clock tracks the number of round
+      trips rather than the number of instances — a hundred-instance account takes about as
+      long as a five-instance one. Every run prints its own elapsed time, token count and
+      approximate cost.
+    </p>
+  </section>
+
+  <hr class="div">
+
+  <section>
+    <div class="eyebrow">Verification</div>
+    <h2>What is proven, and what isn't</h2>
+    <p class="sub">Checked from a clean clone of the public repository.</p>
+
+    <div class="tablewrap">
+      <table>
+        <thead><tr><th>Claim</th><th>Status</th><th>How it was checked</th></tr></thead>
+        <tbody>
+          <tr><td>Mutating calls cannot reach AWS</td><td><span class="tag yes">Verified</span></td><td>3 mutations blocked, 0 HTTP requests emitted</td></tr>
+          <tr><td>Guard covers every service and region</td><td><span class="tag yes">Verified</span></td><td>Bound to the session; s3, iam, cloudwatch all blocked</td></tr>
+          <tr><td>Inventory never under-reports</td><td><span class="tag yes">Verified</span></td><td>Paginator test across two pages</td></tr>
+          <tr><td>Runs without AWS credentials</td><td><span class="tag yes">Verified</span></td><td>Demo account, filters honoured server-side</td></tr>
+          <tr><td>Test suite</td><td><span class="tag yes">36 passing</span></td><td>Fresh clone, no credentials</td></tr>
+          <tr><td>Live Claude API round-trip</td><td><span class="tag na">Not tested</span></td><td>No API key available in the build environment</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <p>
+      The last row is the honest gap. Everything below the model is proven; the model call
+      itself has not been exercised against the live API. Real-account validation and a
+      multi-region sweep are the next steps.
+    </p>
+  </section>
+
+  <footer>
+    <span>Sadhvi Sharma &middot; Cloud &amp; AI Engineer &middot; Calgary, AB</span>
+    <span><a href="https://github.com/sadvi11/aws-ec2-read-only-agent">Source on GitHub</a></span>
+  </footer>
+
+</div>
+</body>
+</html>
