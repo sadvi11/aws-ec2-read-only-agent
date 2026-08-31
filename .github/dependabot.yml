@@ -1,0 +1,18 @@
+# Monthly and grouped. Weekly ungrouped updates produce a stream of open pull
+# requests nobody merges, which reads worse than no automation at all.
+version: 2
+updates:
+  - package-ecosystem: pip
+    directory: "/"
+    schedule: {interval: monthly}
+    open-pull-requests-limit: 3
+    groups:
+      python-dependencies: {patterns: ["*"]}
+    commit-message: {prefix: "deps"}
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule: {interval: monthly}
+    open-pull-requests-limit: 2
+    groups:
+      actions: {patterns: ["*"]}
+    commit-message: {prefix: "ci"}
