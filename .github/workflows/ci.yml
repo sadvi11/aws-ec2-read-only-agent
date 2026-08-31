@@ -1,0 +1,39 @@
+name: CI
+on:
+  push: {branches: [main]}
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+
+      - run: pip install -r requirements.txt
+
+      # No AWS credentials and no network calls to AWS: the tests run against a
+      # fake account, so this job needs no secrets and cannot cost anything.
+      - name: Test
+        run: python -m unittest test_ec2_agent -v
+
+      # A green suite proves nothing until it has gone red. The read-only
+      # allowlist is the whole point of this repository, so CI removes it and
+      # fails if the tests carry on passing without it.
+      - name: Prove the read-only allowlist is load-bearing
+        run: |
+          python - <<'PY'
+          p = 'ec2_agent.py'; s = open(p).read()
+          old = "        if model.name not in self.allowed:"
+          assert old in s, "guard line moved - update this fault injection"
+          open(p, 'w').write(s.replace(old, "        if False:"))
+          PY
+          if python -m unittest test_ec2_agent 2>/dev/null; then
+            echo "::error::Disabling the allowlist did not fail any test."; exit 1
+          fi
+          echo "Confirmed: without the allowlist the suite goes red."
+          git checkout ec2_agent.py
+
+      - name: Suite is green again with the guard restored
+        run: python -m unittest test_ec2_agent

@@ -1,5 +1,8 @@
 # EC2 Inventory Reporter
 
+[![CI](https://github.com/sadvi11/aws-ec2-read-only-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/sadvi11/aws-ec2-read-only-agent/actions/workflows/ci.yml)
+![Tests](https://img.shields.io/badge/tests-36%2C%20allowlist%20removed%20in%20CI-2088ff)
+
 > Two tools over one strictly read-only view of an AWS account.
 >
 > **`ec2_checker.py`** inventories every EC2 instance in a region and writes a JSON report
